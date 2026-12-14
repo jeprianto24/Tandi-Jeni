@@ -327,6 +327,29 @@ const TamuDB = {
         return target;
     },
 
+    async perbarui(id, dataBaru) {
+        const list = this.getAll();
+        const target = list.find(t => t.id === id);
+        if (!target) return null;
+
+        if (dataBaru.nama !== undefined) {
+            target.nama = dataBaru.nama.trim();
+        }
+        if (dataBaru.kategori !== undefined) {
+            target.kategori = dataBaru.kategori || 'Umum';
+        }
+        if (dataBaru.telepon !== undefined) {
+            target.telepon = dataBaru.telepon ? String(dataBaru.telepon).replace(/\D/g, '') : '';
+        }
+        if (dataBaru.shortUrl !== undefined) {
+            target.shortUrl = dataBaru.shortUrl || '';
+        }
+        target.updatedAt = Date.now();
+
+        await this.simpanSemua(list);
+        return target;
+    },
+
     async bulkTambah(namaArray, kategori = 'Umum') {
         const list = this.getAll();
         const items = [];

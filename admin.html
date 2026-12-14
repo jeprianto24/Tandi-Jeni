@@ -962,6 +962,71 @@
 
     </main>
 
+    <!-- Modal Edit Data Tamu -->
+    <div id="modal-edit-tamu" class="modal-overlay" onclick="tutupModalEditTamu(event)">
+        <div class="modal-card" onclick="event.stopPropagation()">
+            <div class="modal-header">
+                <h3><i class="fa-regular fa-pen-to-square" style="color: var(--gold-dark); margin-right: 6px;"></i> Edit Data Tamu</h3>
+                <button type="button" class="modal-close" onclick="tutupModalEditTamu()" aria-label="Tutup">&times;</button>
+            </div>
+            <form id="form-edit-tamu" onsubmit="simpanEditTamu(event)">
+                <div class="modal-body">
+                    <div class="form-group">
+                        <label>Nama Tamu / Penerima <span class="required">*</span></label>
+                        <input type="text" id="edit-tamu-nama" class="form-control" required placeholder="Contoh: Bpk. Yohanes & Keluarga" oninput="updateEditLiveLinkPreview()">
+                        <p class="form-help">Mengubah nama tamu akan otomatis memperbarui tautan undangan khusus tamu ini.</p>
+                    </div>
+
+                    <div class="form-grid-2">
+                        <div class="form-group">
+                            <label>Kategori Tamu</label>
+                            <select id="edit-tamu-kategori" class="form-control">
+                                <option value="Keluarga">Keluarga</option>
+                                <option value="Sahabat">Sahabat / Teman</option>
+                                <option value="Rekan Kerja">Rekan Kerja</option>
+                                <option value="VIP">VIP</option>
+                                <option value="Umum">Umum</option>
+                            </select>
+                        </div>
+
+                        <div class="form-group">
+                            <label>Nomor WhatsApp (Opsional)</label>
+                            <input type="text" id="edit-tamu-telepon" class="form-control" placeholder="081234567890">
+                        </div>
+                    </div>
+
+                    <div style="background: #f8fafc; border: 1px dashed var(--border-color); border-radius: var(--radius-sm); padding: 12px 14px;">
+                        <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;">
+                            <div style="display: flex; align-items: center; gap: 8px;">
+                                <span style="font-size: 0.74rem; color: var(--text-muted); font-weight: 600; text-transform: uppercase;">Tautan Undangan Tamu:</span>
+                                <span id="edit-live-short-badge" class="badge" style="display:none; font-size:0.65rem; background:#dcfce7; color:#15803d; padding:2px 6px;">
+                                    <i class="fa-solid fa-bolt"></i> Shortened
+                                </span>
+                            </div>
+                            <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+                                <button type="button" class="btn-secondary" id="btn-perpendek-edit" onclick="perpendekEditLiveLink()" style="padding: 5px 10px; font-size: 0.76rem;" title="Perpendek tautan ini">
+                                    <i class="fa-solid fa-compress"></i> Perpendek
+                                </button>
+                                <button type="button" class="btn-secondary" id="btn-reset-edit-short" onclick="hapusEditShortLink()" style="display:none; padding: 5px 10px; font-size: 0.76rem;" title="Gunakan tautan standar">
+                                    <i class="fa-solid fa-rotate-left"></i> Reset Link
+                                </button>
+                            </div>
+                        </div>
+                        <div id="edit-live-link-preview" style="font-family: monospace; font-size: 0.82rem; color: var(--primary); word-break: break-all; margin-top: 6px;">
+                            -
+                        </div>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn-secondary" onclick="tutupModalEditTamu()">Batal</button>
+                    <button type="submit" id="btn-simpan-edit-tamu" class="btn-gold">
+                        <i class="fa-solid fa-floppy-disk"></i> Simpan Perubahan
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+
     <!-- Modal Pratinjau Tampilan Nonaktif -->
     <div id="modal-preview-nonaktif" class="modal-backdrop" style="display: none;" onclick="tutupPratinjauNonaktif(event)">
         <div class="modal-card-preview" onclick="event.stopPropagation()">

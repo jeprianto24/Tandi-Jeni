@@ -949,7 +949,10 @@ function renderTabelTamu() {
                         <a href="${link}" target="_blank" class="btn-icon btn-icon-view" title="Buka Undangan">
                             <i class="fa-solid fa-arrow-up-right-from-square"></i>
                         </a>
-                        <button class="btn-icon btn-icon-delete" onclick="hapusTamuById('${tamu.id}')" title="Hapus Tamu">
+                        <button type="button" class="btn-icon btn-icon-edit" onclick="bukaModalEditTamu('${tamu.id}')" title="Edit Tamu">
+                            <i class="fa-regular fa-pen-to-square"></i>
+                        </button>
+                        <button type="button" class="btn-icon btn-icon-delete" onclick="hapusTamuById('${tamu.id}')" title="Hapus Tamu">
                             <i class="fa-regular fa-trash-can"></i>
                         </button>
                     </div>
@@ -1023,6 +1026,189 @@ function salinTautanTamu(id) {
     const link = tamu.shortUrl || getGuestLink(tamu.nama, tamu, currentSettings);
     salinKeClipboard(link, `Tautan untuk ${tamu.nama} berhasil disalin!`);
 }
+
+let editingTamuId = null;
+let editingTamuOriginalNama = '';
+let editingTamuOriginalShortUrl = '';
+let tempEditShortUrl = '';
+let editShortUrlManuallyChanged = false;
+
+function bukaModalEditTamu(id) {
+    const tamu = currentGuests.find(t => t.id === id);
+    if (!tamu) {
+        showToast("Data tamu tidak ditemukan.", "danger");
+        return;
+    }
+
+    editingTamuId = tamu.id;
+    editingTamuOriginalNama = (tamu.nama || '').trim();
+    editingTamuOriginalShortUrl = tamu.shortUrl || '';
+    tempEditShortUrl = tamu.shortUrl || '';
+    editShortUrlManuallyChanged = false;
+
+    setVal('edit-tamu-nama', tamu.nama || '');
+    const katSelect = document.getElementById('edit-tamu-kategori');
+    if (katSelect) {
+        const hasOption = Array.from(katSelect.options).some(opt => opt.value === tamu.kategori);
+        katSelect.value = hasOption ? tamu.kategori : 'Umum';
+    }
+    setVal('edit-tamu-telepon', tamu.telepon || '');
+
+    updateEditLiveLinkPreview({ preserveShortUrl: true });
+
+    const modal = document.getElementById('modal-edit-tamu');
+    if (modal) {
+        modal.classList.add('active');
+        setTimeout(() => {
+            const namaEl = document.getElementById('edit-tamu-nama');
+            if (namaEl) namaEl.focus();
+        }, 100);
+    }
+}
+
+function tutupModalEditTamu(event) {
+    if (event && event.target && event.target !== event.currentTarget) {
+        return;
+    }
+    const modal = document.getElementById('modal-edit-tamu');
+    if (modal) modal.classList.remove('active');
+    editingTamuId = null;
+    editingTamuOriginalNama = '';
+    editingTamuOriginalShortUrl = '';
+    tempEditShortUrl = '';
+    editShortUrlManuallyChanged = false;
+}
+
+function updateEditLiveLinkPreview(options = {}) {
+    const inputNama = document.getElementById('edit-tamu-nama');
+    const previewEl = document.getElementById('edit-live-link-preview');
+    const badge = document.getElementById('edit-live-short-badge');
+    const btnResetShort = document.getElementById('btn-reset-edit-short');
+    if (!previewEl) return;
+
+    const val = inputNama ? inputNama.value.trim() : '';
+
+    if (!options.preserveShortUrl) {
+        if (val === editingTamuOriginalNama && !editShortUrlManuallyChanged) {
+            tempEditShortUrl = editingTamuOriginalShortUrl;
+        } else {
+            tempEditShortUrl = '';
+        }
+    }
+
+    const hasShort = Boolean(tempEditShortUrl);
+    if (badge) badge.style.display = hasShort ? 'inline-block' : 'none';
+    if (btnResetShort) btnResetShort.style.display = hasShort ? 'inline-flex' : 'none';
+
+    if (val) {
+        previewEl.innerText = tempEditShortUrl || getGuestLink(val, null, currentSettings);
+    } else {
+        previewEl.innerText = '- Ketik nama tamu di atas -';
+    }
+}
+
+async function perpendekEditLiveLink() {
+    const inputNama = document.getElementById('edit-tamu-nama');
+    const val = inputNama ? inputNama.value.trim() : '';
+    if (!val) {
+        showToast("Nama tamu wajib diisi terlebih dahulu.", "warning");
+        return;
+    }
+
+    const btn = document.getElementById('btn-perpendek-edit');
+    const origHtml = btn ? btn.innerHTML : '';
+
+    try {
+        if (btn) {
+            btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Menyingkat...';
+            btn.disabled = true;
+        }
+        const longUrl = getGuestLink(val, null, currentSettings);
+        const shortUrl = await ShortenerService.shorten(longUrl);
+        if (shortUrl && shortUrl !== longUrl) {
+            tempEditShortUrl = shortUrl;
+            editShortUrlManuallyChanged = true;
+            updateEditLiveLinkPreview({ preserveShortUrl: true });
+            showToast("Tautan berhasil dipendekkan!", "success");
+        } else {
+            showToast("Gagal memendekkan tautan, memakai tautan standar.", "warning");
+        }
+    } catch (err) {
+        showToast("Gagal memendekkan tautan, memakai tautan standar.", "warning");
+    } finally {
+        if (btn) {
+            btn.innerHTML = origHtml;
+            btn.disabled = false;
+        }
+    }
+}
+
+function hapusEditShortLink() {
+    tempEditShortUrl = '';
+    editShortUrlManuallyChanged = true;
+    updateEditLiveLinkPreview({ preserveShortUrl: true });
+    showToast("Tautan dikembalikan ke format standar.", "info");
+}
+
+async function simpanEditTamu(event) {
+    event.preventDefault();
+    if (!editingTamuId) return;
+
+    const namaInput = document.getElementById('edit-tamu-nama');
+    const kategoriInput = document.getElementById('edit-tamu-kategori');
+    const teleponInput = document.getElementById('edit-tamu-telepon');
+    const btnSimpan = document.getElementById('btn-simpan-edit-tamu');
+
+    const nama = namaInput ? namaInput.value.trim() : '';
+    const kategori = kategoriInput ? kategoriInput.value : 'Umum';
+    const telepon = teleponInput ? teleponInput.value.trim() : '';
+
+    if (!nama) {
+        showToast("Nama tamu wajib diisi.", "warning");
+        if (namaInput) namaInput.focus();
+        return;
+    }
+
+    const origHtml = btnSimpan ? btnSimpan.innerHTML : '';
+    try {
+        if (btnSimpan) {
+            btnSimpan.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Menyimpan...';
+            btnSimpan.disabled = true;
+        }
+
+        const updated = await TamuDB.perbarui(editingTamuId, {
+            nama,
+            kategori,
+            telepon,
+            shortUrl: tempEditShortUrl
+        });
+
+        if (!updated) {
+            showToast("Data tamu tidak ditemukan.", "danger");
+            return;
+        }
+
+        tutupModalEditTamu();
+        showToast(`Data tamu "${nama}" berhasil diperbarui!`, "success");
+    } catch (err) {
+        console.error(err);
+        showToast("Gagal memperbarui data tamu.", "danger");
+    } finally {
+        if (btnSimpan) {
+            btnSimpan.innerHTML = origHtml;
+            btnSimpan.disabled = false;
+        }
+    }
+}
+
+document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape') {
+        const modal = document.getElementById('modal-edit-tamu');
+        if (modal && modal.classList.contains('active')) {
+            tutupModalEditTamu();
+        }
+    }
+});
 
 async function hapusTamuById(id) {
     const tamu = currentGuests.find(t => t.id === id);
