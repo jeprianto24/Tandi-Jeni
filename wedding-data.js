@@ -431,60 +431,192 @@ const TamuDB = {
 // URL SHORTENER SERVICE & HELPER GENERATOR TAUTAN
 // --------------------------------------------------------------------------
 const ShortenerService = {
+    _shortUrlRegex: /^https?:\/\/(tinyurl\.com|s\.id|bit\.ly|spoo\.me|t\.ly|v\.gd|is\.gd|clck\.ru|da\.gd)\//i,
+    _cooldownUntil: {},
+
+    isShortUrl(url) {
+        return typeof url === 'string' && this._shortUrlRegex.test(url.trim());
+    },
+
+    isLocalUrl(url) {
+        if (!url || typeof url !== 'string') return true;
+        const trimmed = url.trim();
+        if (!/^https?:\/\//i.test(trimmed)) return true;
+        try {
+            const host = new URL(trimmed).hostname.toLowerCase();
+            return (
+                host === 'localhost' ||
+                host === '127.0.0.1' ||
+                host === '0.0.0.0' ||
+                host === '::1' ||
+                host === '[::1]' ||
+                host.endsWith('.local')
+            );
+        } catch (e) {
+            return true;
+        }
+    },
+
+    _isProviderCoolingDown(name) {
+        const until = this._cooldownUntil[name] || 0;
+        return Date.now() < until;
+    },
+
+    _setCooldown(name, ms = 60000) {
+        this._cooldownUntil[name] = Date.now() + ms;
+    },
+
+    async _fetchWithTimeout(url, options = {}, timeoutMs = 6000) {
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+        try {
+            return await fetch(url, { ...options, signal: controller.signal });
+        } finally {
+            clearTimeout(timeoutId);
+        }
+    },
+
+    _getProviders() {
+        return [
+            {
+                name: 'v.gd',
+                run: async (trimmed) => {
+                    const res = await this._fetchWithTimeout(
+                        `https://v.gd/create.php?format=json&url=${encodeURIComponent(trimmed)}`
+                    );
+                    if (res.status === 429) {
+                        this._setCooldown('v.gd', 60000);
+                        return null;
+                    }
+                    if (!res.ok) return null;
+                    const data = await res.json();
+                    if (data && data.shorturl && /^https?:\/\//i.test(data.shorturl)) {
+                        return data.shorturl.trim().replace(/^http:\/\//i, 'https://');
+                    }
+                    return null;
+                }
+            },
+            {
+                name: 'da.gd',
+                run: async (trimmed) => {
+                    const res = await this._fetchWithTimeout(
+                        `https://da.gd/s?url=${encodeURIComponent(trimmed)}`
+                    );
+                    if (res.status === 429) {
+                        this._setCooldown('da.gd', 60000);
+                        return null;
+                    }
+                    if (!res.ok) return null;
+                    const text = (await res.text()).trim();
+                    if (/^https?:\/\/da\.gd\/\S+/i.test(text)) {
+                        return text.replace(/^http:\/\//i, 'https://');
+                    }
+                    return null;
+                }
+            },
+            {
+                name: 'clck.ru',
+                run: async (trimmed) => {
+                    const res = await this._fetchWithTimeout(
+                        `https://clck.ru/--?url=${encodeURIComponent(trimmed)}`
+                    );
+                    if (res.status === 429) {
+                        this._setCooldown('clck.ru', 60000);
+                        return null;
+                    }
+                    if (!res.ok) return null;
+                    const text = (await res.text()).trim();
+                    if (/^https?:\/\/clck\.ru\/\S+/i.test(text)) {
+                        return text.replace(/^http:\/\//i, 'https://');
+                    }
+                    return null;
+                }
+            },
+            {
+                name: 'spoo.me',
+                run: async (trimmed) => {
+                    const res = await this._fetchWithTimeout('https://spoo.me/', {
+                        method: 'POST',
+                        headers: {
+                            'Accept': 'application/json',
+                            'Content-Type': 'application/x-www-form-urlencoded'
+                        },
+                        body: `url=${encodeURIComponent(trimmed)}`
+                    });
+                    if (res.status === 429) {
+                        const retryAfter = parseInt(res.headers.get('Retry-After') || '60', 10);
+                        this._setCooldown('spoo.me', (Number.isFinite(retryAfter) ? retryAfter : 60) * 1000);
+                        return null;
+                    }
+                    const remaining = res.headers.get('X-RateLimit-Remaining');
+                    if (remaining === '0') {
+                        const resetTs = parseInt(res.headers.get('X-RateLimit-Reset') || '0', 10) * 1000;
+                        const waitMs = resetTs > Date.now() ? (resetTs - Date.now()) : 60000;
+                        this._setCooldown('spoo.me', Math.max(waitMs, 5000));
+                    }
+                    if (!res.ok) return null;
+                    const data = await res.json();
+                    if (data && data.short_url) {
+                        return data.short_url.trim().replace(/^http:\/\//i, 'https://');
+                    }
+                    return null;
+                }
+            }
+        ];
+    },
+
     /**
-     * Memendekkan tautan panjang via API publik (spoo.me / TinyURL)
+     * Memendekkan tautan panjang dengan hasil terperinci dan rotasi provider CORS
      * @param {string} longUrl URL panjang
-     * @returns {Promise<string>} URL pendek
+     * @param {object} options Opsi tambahan (rotateIndex)
+     * @returns {Promise<{ok: boolean, url: string, provider?: string, reason?: string}>}
      */
-    async shorten(longUrl) {
-        if (!longUrl || typeof longUrl !== 'string') return '';
+    async shortenDetailed(longUrl, options = {}) {
+        if (!longUrl || typeof longUrl !== 'string') {
+            return { ok: false, url: '', reason: 'invalid_url' };
+        }
         const trimmed = longUrl.trim();
 
         // Jika sudah link pendek, kembalikan langsung
-        if (/^https?:\/\/(tinyurl\.com|s\.id|bit\.ly|spoo\.me|t\.ly)\//i.test(trimmed)) {
-            return trimmed;
+        if (this.isShortUrl(trimmed)) {
+            return { ok: true, url: trimmed, reason: 'already_short' };
         }
 
-        // 1. Coba spoo.me (mendukung open CORS untuk fetch browser)
-        try {
-            const controller = new AbortController();
-            const timeoutId = setTimeout(() => controller.abort(), 4500);
-            const res = await fetch('https://spoo.me/', {
-                method: 'POST',
-                headers: {
-                    'Accept': 'application/json',
-                    'Content-Type': 'application/x-www-form-urlencoded'
-                },
-                body: `url=${encodeURIComponent(trimmed)}`,
-                signal: controller.signal
-            });
-            clearTimeout(timeoutId);
-            if (res.ok) {
-                const data = await res.json();
-                if (data && data.short_url) {
-                    return data.short_url.replace(/^http:\/\//i, 'https://');
-                }
-            }
-        } catch (e) {}
+        // Public shortener tidak dapat memendekkan URL lokal (file:// / localhost)
+        if (this.isLocalUrl(trimmed)) {
+            return { ok: false, url: trimmed, reason: 'local_url' };
+        }
 
-        // 2. Coba TinyURL API publik
-        try {
-            const controller = new AbortController();
-            const timeoutId = setTimeout(() => controller.abort(), 4500);
-            const res = await fetch(`https://tinyurl.com/api-create.php?url=${encodeURIComponent(trimmed)}`, {
-                signal: controller.signal
-            });
-            clearTimeout(timeoutId);
-            if (res.ok) {
-                const text = await res.text();
-                if (text && text.trim().startsWith('http')) {
-                    return text.trim();
-                }
-            }
-        } catch (e) {}
+        const providers = this._getProviders();
+        const startIdx = Number.isInteger(options.rotateIndex)
+            ? Math.abs(options.rotateIndex) % providers.length
+            : 0;
 
-        // Fallback: kembalikan URL asli jika offline / dibatasi
-        return trimmed;
+        for (let offset = 0; offset < providers.length; offset++) {
+            const provider = providers[(startIdx + offset) % providers.length];
+            if (this._isProviderCoolingDown(provider.name)) continue;
+
+            try {
+                const shortUrl = await provider.run(trimmed);
+                if (shortUrl && shortUrl !== trimmed) {
+                    return { ok: true, url: shortUrl, provider: provider.name };
+                }
+            } catch (e) {
+                // Provider gagal / timeout, lanjut ke provider berikutnya
+            }
+        }
+
+        return { ok: false, url: trimmed, reason: 'failed' };
+    },
+
+    /**
+     * Memendekkan tautan panjang via API publik (v.gd / da.gd / clck.ru / spoo.me)
+     * @param {string} longUrl URL panjang
+     * @returns {Promise<string>} URL pendek atau URL asli jika gagal
+     */
+    async shorten(longUrl) {
+        const res = await this.shortenDetailed(longUrl);
+        return res.url;
     }
 };
 

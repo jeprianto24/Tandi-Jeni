@@ -765,6 +765,12 @@ async function perpendekLiveLink() {
         showToast("Ketik nama tamu terlebih dahulu.", "warning");
         return;
     }
+    const longUrl = getGuestLink(val, null, currentSettings);
+    if (ShortenerService.isLocalUrl(longUrl)) {
+        showToast("Tautan masih memakai alamat lokal (localhost/file). Isi 'URL / Domain Publik Website' di tab Pengaturan terlebih dahulu.", "warning");
+        return;
+    }
+
     const btn = document.getElementById('btn-perpendek-live');
     const previewEl = document.getElementById('live-link-preview');
     const badge = document.getElementById('live-short-badge');
@@ -775,12 +781,15 @@ async function perpendekLiveLink() {
             btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Menyingkat...';
             btn.disabled = true;
         }
-        const longUrl = getGuestLink(val, null, currentSettings);
-        const shortUrl = await ShortenerService.shorten(longUrl);
-        tempLiveShortUrl = shortUrl;
-        if (previewEl) previewEl.innerText = shortUrl;
-        if (badge) badge.style.display = 'inline-block';
-        showToast("Tautan berhasil dipendekkan!", "success");
+        const res = await ShortenerService.shortenDetailed(longUrl);
+        if (res.ok && res.url && res.url !== longUrl) {
+            tempLiveShortUrl = res.url;
+            if (previewEl) previewEl.innerText = res.url;
+            if (badge) badge.style.display = 'inline-block';
+            showToast("Tautan berhasil dipendekkan!", "success");
+        } else {
+            showToast("Gagal memendekkan tautan, memakai tautan standar.", "warning");
+        }
     } catch (err) {
         showToast("Gagal memendekkan tautan, memakai tautan standar.", "warning");
     } finally {
@@ -965,12 +974,20 @@ function renderTabelTamu() {
 async function perpendekTamuSatu(id) {
     const tamu = currentGuests.find(t => t.id === id);
     if (!tamu) return;
+    const longUrl = getGuestLink(tamu.nama, null, currentSettings);
+    if (ShortenerService.isLocalUrl(longUrl)) {
+        showToast("Tautan masih memakai alamat lokal (localhost/file). Isi 'URL / Domain Publik Website' di tab Pengaturan terlebih dahulu.", "warning");
+        return;
+    }
     try {
         showToast(`Memendekkan tautan untuk ${tamu.nama}...`, "info");
-        const longUrl = getGuestLink(tamu.nama, null, currentSettings);
-        const shortUrl = await ShortenerService.shorten(longUrl);
-        await TamuDB.perbaruiShortUrl(id, shortUrl);
-        showToast(`Tautan untuk ${tamu.nama} berhasil dipendekkan: ${shortUrl}`, "success");
+        const res = await ShortenerService.shortenDetailed(longUrl);
+        if (res.ok && res.url && res.url !== longUrl) {
+            await TamuDB.perbaruiShortUrl(id, res.url);
+            showToast(`Tautan untuk ${tamu.nama} berhasil dipendekkan: ${res.url}`, "success");
+        } else {
+            showToast(`Gagal memendekkan tautan untuk ${tamu.nama}. Coba lagi sesaat.`, "warning");
+        }
     } catch (e) {
         showToast("Gagal memendekkan tautan.", "danger");
     }
@@ -982,35 +999,91 @@ async function perpendekSemuaLinkTamu() {
         return;
     }
 
-    const unshortened = currentGuests.filter(t => !t.shortUrl);
+    if (currentSettings && currentSettings.shortenerService === 'custom' && currentSettings.customShortUrl && currentSettings.customShortUrl.trim()) {
+        showToast("Mode Tautan Pendek Kustom sedang aktif. Seluruh tautan tamu sudah memakai format kustom.", "info");
+        return;
+    }
+
+    const btn = document.getElementById('btn-perpendek-semua');
+    if (btn && btn.disabled) return;
+
+    const unshortened = currentGuests.filter(t => !t.shortUrl || !ShortenerService.isShortUrl(t.shortUrl));
+    let targets = unshortened;
     if (unshortened.length === 0) {
         if (!confirm("Seluruh tamu sudah memiliki tautan pendek. Apakah Anda ingin memperbarui ulang seluruh tautan?")) {
             return;
         }
+        targets = [...currentGuests];
     }
 
-    const btn = document.getElementById('btn-perpendek-semua');
+    const sampleLongUrl = getGuestLink(targets[0].nama, null, currentSettings);
+    if (ShortenerService.isLocalUrl(sampleLongUrl)) {
+        showToast("Tautan masih memakai alamat lokal (localhost/file). Isi 'URL / Domain Publik Website' di tab Pengaturan terlebih dahulu agar bisa dipendekkan.", "warning");
+        return;
+    }
+
     const origHtml = btn ? btn.innerHTML : '';
     if (btn) {
-        btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Memproses...';
+        btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Memproses (0/${targets.length})...`;
         btn.disabled = true;
     }
 
     let sukses = 0;
+    let gagal = 0;
+    const pendingUpdates = new Map();
+
+    const flushShortUrls = async () => {
+        if (pendingUpdates.size === 0) return;
+        const latest = TamuDB.getAll();
+        let changed = false;
+        latest.forEach(item => {
+            if (pendingUpdates.has(item.id)) {
+                item.shortUrl = pendingUpdates.get(item.id);
+                changed = true;
+            }
+        });
+        pendingUpdates.clear();
+        if (changed) {
+            await TamuDB.simpanSemua(latest);
+        }
+    };
+
     try {
-        showToast(`Mulai memendekkan tautan untuk ${currentGuests.length} tamu...`, "info");
-        for (let i = 0; i < currentGuests.length; i++) {
-            const t = currentGuests[i];
+        showToast(`Mulai memendekkan tautan untuk ${targets.length} tamu...`, "info");
+        for (let i = 0; i < targets.length; i++) {
+            const t = targets[i];
+            if (btn) {
+                btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Memproses (${i + 1}/${targets.length})...`;
+            }
+
             const longUrl = getGuestLink(t.nama, null, currentSettings);
-            const shortUrl = await ShortenerService.shorten(longUrl);
-            if (shortUrl && shortUrl !== longUrl) {
-                t.shortUrl = shortUrl;
+            const res = await ShortenerService.shortenDetailed(longUrl, { rotateIndex: i });
+            if (res.ok && res.url && res.url !== longUrl) {
+                pendingUpdates.set(t.id, res.url);
                 sukses++;
+                if (pendingUpdates.size >= 10) {
+                    await flushShortUrls();
+                }
+            } else {
+                gagal++;
+            }
+
+            if (i < targets.length - 1) {
+                await new Promise(resolve => setTimeout(resolve, 150));
             }
         }
-        await TamuDB.simpanSemua(currentGuests);
-        showToast(`Selesai! ${sukses} tautan tamu berhasil dipendekkan.`, "success");
+
+        await flushShortUrls();
+
+        if (sukses > 0 && gagal === 0) {
+            showToast(`Selesai! ${sukses} tautan tamu berhasil dipendekkan.`, "success");
+        } else if (sukses > 0 && gagal > 0) {
+            showToast(`${sukses} tautan berhasil dipendekkan, ${gagal} belum berhasil. Klik lagi untuk melanjutkan sisanya.`, "warning");
+        } else {
+            showToast("Gagal memendekkan tautan. Periksa koneksi internet Anda lalu coba lagi.", "danger");
+        }
     } catch (err) {
+        await flushShortUrls().catch(() => {});
         showToast("Terjadi kendala saat memendekkan tautan.", "warning");
     } finally {
         if (btn) {
@@ -1115,6 +1188,12 @@ async function perpendekEditLiveLink() {
         return;
     }
 
+    const longUrl = getGuestLink(val, null, currentSettings);
+    if (ShortenerService.isLocalUrl(longUrl)) {
+        showToast("Tautan masih memakai alamat lokal (localhost/file). Isi 'URL / Domain Publik Website' di tab Pengaturan terlebih dahulu.", "warning");
+        return;
+    }
+
     const btn = document.getElementById('btn-perpendek-edit');
     const origHtml = btn ? btn.innerHTML : '';
 
@@ -1123,10 +1202,9 @@ async function perpendekEditLiveLink() {
             btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Menyingkat...';
             btn.disabled = true;
         }
-        const longUrl = getGuestLink(val, null, currentSettings);
-        const shortUrl = await ShortenerService.shorten(longUrl);
-        if (shortUrl && shortUrl !== longUrl) {
-            tempEditShortUrl = shortUrl;
+        const res = await ShortenerService.shortenDetailed(longUrl);
+        if (res.ok && res.url && res.url !== longUrl) {
+            tempEditShortUrl = res.url;
             editShortUrlManuallyChanged = true;
             updateEditLiveLinkPreview({ preserveShortUrl: true });
             showToast("Tautan berhasil dipendekkan!", "success");
